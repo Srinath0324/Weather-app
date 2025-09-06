@@ -1,12 +1,16 @@
 import 'dart:convert';
 import 'dart:ui';
 
+//import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 import 'package:weather_app/additional_info_item.dart';
+//import 'package:weather_app/change_location.dart';
 import 'package:weather_app/hourly_forecast_item.dart';
 import 'package:http/http.dart' as http;
+import 'package:weather_app/location_provider.dart';
 
 class WeatherScreen extends StatefulWidget {
   const WeatherScreen({super.key});
@@ -17,8 +21,8 @@ class WeatherScreen extends StatefulWidget {
 
 class _WeatherScreenState extends State<WeatherScreen> {
   late Future<Map<String, dynamic>> weatherData;
-  String cityName = 'Bengaluru,india';
-  Future<Map<String, dynamic>> getCurrentWeather() async {
+
+  Future<Map<String, dynamic>> getCurrentWeather(String cityName) async {
     try {
       final openWeatherAPIkey = dotenv.env['OPENWEATHERMAP_API_KEY'];
       final res = await http.get(
@@ -28,22 +32,80 @@ class _WeatherScreenState extends State<WeatherScreen> {
       );
       final data = jsonDecode(res.body);
       if (data['cod'] != "200") {
-        throw 'an error occurred: ${data['message']}';
+        throw 'API error: ${data['message']}';
       }
       return data;
     } catch (e) {
-      throw e.toString();
-    }
+    throw Exception('An error occurred: $e');
+  }
   }
 
   @override
   void initState() {
     super.initState();
-    weatherData = getCurrentWeather();
+    final cityName = context.read<LocationProvider>().cityName;
+    weatherData = getCurrentWeather(cityName);
   }
+
+  void _showCityDialog(String currentCity) {
+  final formKey = GlobalKey<FormState>();
+  final cityController = TextEditingController();
+
+  showDialog(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Enter City,Country'),
+      content: Form(
+        key: formKey,
+        child: TextFormField(
+          controller: cityController,
+          decoration: const InputDecoration(
+            hintText: 'e.g., London,uk',
+          ),
+          validator: (value) {
+            if (value == null || value.trim().isEmpty) {
+              return 'Please enter a city and country';
+            }
+            // Regex: at least one letter for city, comma, at least one letter for country
+            final regex = RegExp(r'^[a-zA-Z\s]+,[a-zA-Z\s]+$');
+            if (!regex.hasMatch(value.trim())) {
+              return 'Please enter valid format: City,Country';
+            }
+            return null; // valid
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Navigator.of(ctx).pop();
+          },
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () {
+            if (formKey.currentState!.validate()) {
+              final newCity = cityController.text.trim();
+              Provider.of<LocationProvider>(context, listen: false)
+                  .updateCityName(newCity);
+              setState(() {
+                weatherData = getCurrentWeather(newCity);
+              });
+              Navigator.of(ctx).pop();
+            }
+          },
+          child: const Text('OK'),
+        ),
+      ],
+    ),
+  );
+}
+
+
 
   @override
   Widget build(BuildContext context) {
+    final cityName = context.watch<LocationProvider>().cityName;
     return Scaffold(
       appBar: AppBar(
         actionsPadding: EdgeInsets.all(8),
@@ -53,16 +115,22 @@ class _WeatherScreenState extends State<WeatherScreen> {
         ),
         centerTitle: true,
         actions: [
-          
-          // IconButton(onPressed: (){
-          // }, icon: Icon(Icons.search)),
-           
+          IconButton(
+            icon: Icon(Icons.search),
+            onPressed: () {
+              _showCityDialog(cityName);
+              // Navigator.push(context, CupertinoPageRoute(
+              //   builder: (context) => ChangeLocation(),
+              // ));
+            },
+          ),
+
           IconButton(
             icon: Icon(Icons.refresh),
             onPressed: () {
               // Add refresh functionality here
               setState(() {
-                weatherData = getCurrentWeather();
+                weatherData = getCurrentWeather(cityName);
               });
             },
           ),
@@ -89,7 +157,7 @@ class _WeatherScreenState extends State<WeatherScreen> {
           final currentWindSpeed = (currentWeatherData['wind']['speed'] * 3.6)
               .toStringAsFixed(1); // Convert m/s to km/h
 
-          return Padding(
+          return SingleChildScrollView(
             padding: const EdgeInsets.all(16.0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -118,16 +186,13 @@ class _WeatherScreenState extends State<WeatherScreen> {
                                 ),
                               ),
                               const SizedBox(height: 16),
-                              Icon(
-                                switch (currentSky) {
-                                  'Clouds' => Icons.cloud,
-                                  'Rain' => Icons.cloudy_snowing,
-                                  'Clear' => Icons.sunny,
-                                  'Thunderstorm' => Icons.flash_on,
-                                  _ => Icons.wb_sunny,
-                                },
-                                size: 64,
-                              ),
+                              Icon(switch (currentSky) {
+                                'Clouds' => Icons.cloud,
+                                'Rain' => Icons.cloudy_snowing,
+                                'Clear' => Icons.sunny,
+                                'Thunderstorm' => Icons.flash_on,
+                                _ => Icons.wb_sunny,
+                              }, size: 64),
                               const SizedBox(height: 16),
                               Text(
                                 '$currentSky',
@@ -168,18 +233,16 @@ class _WeatherScreenState extends State<WeatherScreen> {
 
                       return HourlyForecastItem(
                         time: DateFormat.j().format(hourlyTime),
-                        icon:
-                            switch (hourlySky) {
-                                  'Clouds' => Icons.cloud,
-                                  'Rain' => Icons.cloudy_snowing,
-                                  'Clear' => Icons.sunny,
-                                  'Thunderstorm' => Icons.flash_on,
-                                  _ => Icons.wb_sunny,
-                                },
+                        icon: switch (hourlySky) {
+                          'Clouds' => Icons.cloud,
+                          'Rain' => Icons.cloudy_snowing,
+                          'Clear' => Icons.sunny,
+                          'Thunderstorm' => Icons.flash_on,
+                          _ => Icons.wb_sunny,
+                        },
                         temperature: hourlyTemp + '°C',
                       );
                     },
-                    
                   ),
                 ),
 
@@ -221,17 +284,16 @@ class _WeatherScreenState extends State<WeatherScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.location_on, color: Colors.grey , size: 18,),
+            Icon(Icons.location_on, color: Colors.grey, size: 18),
             SizedBox(width: 2),
             Text(
               cityName.substring(0, cityName.indexOf(',')),
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 14, color: Colors.grey),
-            
             ),
           ],
         ),
-      )
+      ),
     );
   }
 }
